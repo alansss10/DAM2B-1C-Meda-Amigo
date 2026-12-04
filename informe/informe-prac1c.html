@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<title>Informe Pràctica 1C — Contactes</title>
+<!--
+  Com generar el PDF:
+  1. Desa les captures a informe/captures/ amb els noms que surten a la taula
+     (prova-01.png, prova-02.png, ...). Les que faltin surten com a requadre gris.
+  2. Obre aquest fitxer amb el navegador → Imprimir → «Desa com a PDF»
+     → informe/informe-prac1c.pdf
+-->
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+  body { font-family: "Segoe UI", Arial, sans-serif; font-size: 10.5pt; line-height: 1.45; color: #1d1b20; }
+  h1 { font-size: 20pt; margin: 0 0 4px; color: #4f378b; }
+  h2 { font-size: 14pt; margin: 22px 0 8px; color: #4f378b; border-bottom: 1px solid #cac4d0; padding-bottom: 3px; }
+  h3 { font-size: 11.5pt; margin: 14px 0 6px; }
+  .portada { border-left: 4px solid #6750a4; padding-left: 12px; margin-bottom: 18px; }
+  .portada p { margin: 2px 0; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+  th, td { border: 1px solid #cac4d0; padding: 4px 6px; vertical-align: top; text-align: left; }
+  th { background: #eaddff; }
+  pre { background: #f5f2fa; border: 1px solid #e0d8ee; padding: 8px; font-size: 8.5pt; line-height: 1.35; white-space: pre-wrap; page-break-inside: avoid; }
+  code { font-family: Consolas, "Courier New", monospace; }
+  .diagrama { font-size: 8.5pt; }
+  .captura img { max-width: 45mm; max-height: 90mm; border: 1px solid #cac4d0; }
+  .falta { width: 45mm; height: 22mm; border: 1px dashed #999; color: #777; font-size: 8pt; display: flex; align-items: center; justify-content: center; text-align: center; }
+  tr { page-break-inside: avoid; }
+</style>
+</head>
+<body>
+
+<div class="portada">
+  <h1>Pràctica 1C — Contactes</h1>
+  <p>Mòdul 0489 Programació Multimèdia i Dispositius Mòbils · DAM2B</p>
+  <p><strong>Alumne/a:</strong> Alan Meda Amigo</p>
+  <p><strong>Repositori:</strong> DAM2B-1C-Meda-Amigo</p>
+</div>
+
+<h2>1. Descripció del projecte</h2>
+<p>
+  <em>Contactes</em> és una agenda per a Android que carrega una llista de contactes
+  d’Internet (<code>jsonplaceholder.typicode.com/users</code>) en un fil de segon pla i,
+  si no hi ha connexió, de la còpia local <code>assets/contactes.json</code>, mostrant un
+  avís taronja. Té dues pantalles: la <strong>llista</strong> (<code>MainActivity</code>), amb un cercador que
+  filtra pel nom, la ciutat o el correu a cada tecla, un botó «Actualitza», una barra de
+  progrés i una casella de favorit a cada fila; i la <strong>fitxa</strong>
+  (<code>ContacteDetallActivity</code>), amb la foto (avatar descarregat o foto de la galeria),
+  les dades del contacte, el favorit i sis botons que obren altres aplicacions del sistema:
+  Trucar, Escriu, Mapa, Web, Alarma i Galeria. En acabar la càrrega es demana el permís de
+  notificacions i es mostra una notificació amb el nombre de contactes. L’app està traduïda
+  al català, al castellà i a l’anglès i funciona amb tema clar i nocturn.
+</p>
+
+<h2>2. Estructura de la solució</h2>
+<table>
+  <tr><th>Classe / fitxer</th><th>Responsabilitat</th></tr>
+  <tr><td><code>Contacte</code> (data class)</td><td>Model de dades. Valors calculats <code>inicials</code>, <code>adreçaCompleta</code> i <code>urlAvatar</code>. <code>desDeJson()</code> converteix un <code>JSONObject</code> en un contacte.</td></tr>
+  <tr><td><code>ContactesRepository</code> (object)</td><td>Estat compartit entre pantalles: llista, <code>contacte(id)</code>, <code>cerca()</code>, favorits (<code>MutableSet&lt;Int&gt;</code>) i fotos triades (<code>Map&lt;Int, Uri&gt;</code>).</td></tr>
+  <tr><td><code>ContactesService</code> (object)</td><td>Origen de les dades: petició HTTP amb <code>HttpURLConnection</code>, lectura de la còpia local, parseig del JSON i baixada d’imatges com a <code>Bitmap</code>.</td></tr>
+  <tr><td><code>ContacteAdapter</code></td><td>Adapter del <code>RecyclerView</code> amb el seu <code>ContacteViewHolder</code>. Delega els clics a la Activity amb dos callbacks.</td></tr>
+  <tr><td><code>MainActivity</code></td><td>Llista, cercador, càrrega en segon pla amb <code>Thread</code> + <code>Handler</code>, avís de dades locals, permís i notificació.</td></tr>
+  <tr><td><code>ContacteDetallActivity</code></td><td>Fitxa: rep l’id per l’Intent, mostra les dades, baixa l’avatar i llança els sis Intents implícits.</td></tr>
+  <tr><td><code>Notificacions</code> (object)</td><td>Crea el canal i mostra la notificació «contactes carregats» si hi ha permís.</td></tr>
+  <tr><td><code>Finestres</code> (object, base)</td><td>Edge-to-edge: aplica els insets de les barres del sistema i del teclat.</td></tr>
+</table>
+
+<h3>Diagrama de classes i de flux</h3>
+<pre class="diagrama"><code>
+ ┌──────────────────────┐  Intent + EXTRA_ID   ┌───────────────────────────┐
+ │     MainActivity     │ ───────────────────▶ │  ContacteDetallActivity   │
+ │ etCerca, rvContactes │                      │ ivFoto, 6 botons          │
+ └──────┬─────┬─────┬───┘                      └─────┬──────────┬──────────┘
+        │     │     │ crea                           │          │ Intents implícits
+        │     │     ▼                                │          ▼
+        │     │  ┌──────────────────┐                │   Telèfon · Correu · Mapa
+        │     │  │ ContacteAdapter  │                │   Navegador · Alarma · Galeria
+        │     │  │ (ViewHolder)     │                │
+        │     │  └────────┬─────────┘                │ contacte(id), esFavorit,
+        │     │           │ esFavorit()              │ desaFoto, foto
+        │     ▼           ▼                          ▼
+        │  ┌────────────────────────────────────────────────────┐
+        │  │      ContactesRepository  (object, en memòria)     │
+        │  │  llista · cerca() · favorits · fotos               │
+        │  └────────────────────────────────────────────────────┘
+        │  actualitza(llista)                         ▲ List&lt;Contacte&gt;
+        ▼                                             │
+ Thread ─▶ ContactesService.desDeXarxa() ──(error)──▶ desDeRecurs(assets)
+           └─ parseja(JSON) ─▶ Contacte.desDeJson()
+        │
+        └─ Handler.post ─▶ mostra la llista ─▶ permís ─▶ Notificacions
+</code></pre>
+
+<h2>3. Passos seguits</h2>
+<ol>
+  <li><strong>Model (<code>Contacte</code>)</strong>: primer, perquè totes les altres classes en depenen. Vaig comprovar l’esquema del JSON local i del servidor (objectes niuats <code>address</code> i <code>geo</code>, coordenades en text).</li>
+  <li><strong>Repositori (<code>ContactesRepository</code>)</strong>: el lloc on viuen les dades, amb la cerca (que torna tota la llista amb el text buit) i els favorits.</li>
+  <li><strong>Servei (<code>ContactesService</code>)</strong>: HTTP, còpia local i imatges. Amb el model fet, <code>parseja()</code> serveix tant per a la xarxa com per a l’<code>assets</code>.</li>
+  <li><strong>Fila i adapter</strong>: <code>item_contacte.xml</code> i <code>ContacteAdapter</code>, per poder veure dades a la pantalla com més aviat millor.</li>
+  <li><strong>TODO de <code>MainActivity</code></strong>: adapter, cercador, botó i càrrega en segon pla. En aquest punt la llista ja funcionava.</li>
+  <li><strong>Fitxa</strong>: <code>activity_detall.xml</code>, <code>ContacteDetallActivity</code> i la declaració al manifest (TODO 7). Després, els sis Intents un per un.</li>
+  <li><strong>Permís i notificació</strong>: al final, perquè s’ha de demanar quan la càrrega ja ha acabat.</li>
+</ol>
+<p>
+  <strong>Com es comparteixen les dades entre pantalles.</strong> S’han combinat dues tècniques:
+  un <em>singleton</em> (<code>object ContactesRepository</code>) on <code>MainActivity</code> desa la llista
+  carregada, i un <em>Intent explícit</em> que només transporta l’<code>id</code> del contacte
+  (<code>EXTRA_ID</code>). La fitxa recupera l’id amb <code>getIntExtra()</code> i busca el contacte complet al
+  repositori amb <code>firstOrNull</code>. Així l’Intent només porta un primitiu (no cal fer el
+  <code>Contacte</code> <code>Parcelable</code>) i les dues pantalles veuen exactament les mateixes dades: el favorit
+  que es marca a la fitxa es veu a la llista en tornar, i la foto triada es conserva durant la sessió.
+</p>
+
+<h2>4. Fragments de codi rellevants</h2>
+
+<h3>4.1 Model de dades i conversió del JSON</h3>
+<pre><code>data class Contacte(
+    val id: Int, val nom: String, val username: String, val email: String,
+    val telefon: String, val web: String, val carrer: String, val ciutat: String,
+    val codiPostal: String, val latitud: Double, val longitud: Double
+) {
+    val inicials: String
+        get() = nom.split(" ").filter { it.isNotBlank() }.take(2)
+            .joinToString("") { it.first().uppercase() }
+
+    companion object {
+        fun desDeJson(json: JSONObject): Contacte {
+            val adreça = json.getJSONObject("address")
+            val geo = adreça.getJSONObject("geo")
+            return Contacte(
+                id = json.getInt("id"),
+                nom = json.getString("name"),
+                // ...
+                latitud = geo.optString("lat").toDoubleOrNull() ?: 0.0,
+                longitud = geo.optString("lng").toDoubleOrNull() ?: 0.0
+            )
+        }
+    }
+}</code></pre>
+
+<h3>4.2 Càrrega de dades (HTTP i còpia local)</h3>
+<pre><code>// MainActivity: la feina lenta va a un altre fil i el resultat torna amb el Handler
+Thread {
+    var dadesLocals = false
+    val contactes: List&lt;Contacte&gt;? = try {
+        ContactesService.desDeXarxa()
+    } catch (e: Exception) {
+        dadesLocals = true
+        try { ContactesService.desDeRecurs(context) } catch (e2: Exception) { null }
+    }
+    filPrincipal.post {
+        if (isFinishing || isDestroyed) return@post
+        mostraResultat(contactes, dadesLocals)
+    }
+}.start()
+
+// ContactesService
+fun desDeXarxa(): List&lt;Contacte&gt; {
+    val connexio = URL(URL_CONTACTES).openConnection() as HttpURLConnection
+    try {
+        connexio.requestMethod = "GET"
+        connexio.connectTimeout = TEMPS_MAXIM
+        connexio.readTimeout = TEMPS_MAXIM
+        if (connexio.responseCode != HttpURLConnection.HTTP_OK) {
+            throw IllegalStateException("El servidor ha respost amb ${connexio.responseCode}")
+        }
+        val text = connexio.inputStream.bufferedReader().use { it.readText() }
+        return parseja(text)
+    } finally {
+        connexio.disconnect()
+    }
+}
+
+fun desDeRecurs(context: Context): List&lt;Contacte&gt; {
+    val text = context.assets.open(FITXER_LOCAL).bufferedReader().use { it.readText() }
+    return parseja(text)
+}</code></pre>
+
+<h3>4.3 Adapter del RecyclerView</h3>
+<pre><code>override fun onBindViewHolder(holder: ContacteViewHolder, position: Int) {
+    val contacte = contactes[position]
+    holder.tvInicials.text = contacte.inicials
+    holder.tvNom.text = contacte.nom
+    holder.tvCiutat.text = contacte.ciutat
+    holder.tvCorreu.text = contacte.email
+
+    // La vista pot venir reciclada: es treu el listener abans de posar isChecked
+    holder.chkFavorit.setOnCheckedChangeListener(null)
+    holder.chkFavorit.isChecked = ContactesRepository.esFavorit(contacte.id)
+    holder.chkFavorit.setOnCheckedChangeListener { _, _ -&gt; onFavoritClick(contacte) }
+
+    holder.itemView.setOnClickListener { onContacteClick(contacte) }
+}</code></pre>
+
+<h3>4.4 Intent implícit i ActivityNotFoundException</h3>
+<pre><code>findViewById&lt;Button&gt;(R.id.btnWeb).setOnClickListener {
+    var web = contacte.web
+    if (!web.startsWith("http")) web = "https://$web"   // «hildegard.org» no té esquema
+    obre(Intent(Intent.ACTION_VIEW, Uri.parse(web)))
+}
+
+private fun obre(intent: Intent) {
+    try {
+        startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(this, R.string.error_app_no_disponible, Toast.LENGTH_LONG).show()
+    }
+}</code></pre>
+
+<h3>4.5 Permís de notificacions</h3>
+<pre><code>// Es crida quan la llista ja s'ha carregat, no a onCreate()
+private fun notificaCarrega(quantitat: Int) {
+    contactesPerNotificar = quantitat
+    if (tePermisNotificacions()) {
+        Notificacions.mostraContactesCarregats(this, quantitat)
+    } else if (!permisDemanat) {
+        permisDemanat = true
+        demanaPermisNotificacions()          // requestPermissions(...)
+    }
+}
+
+override fun onRequestPermissionsResult(requestCode: Int,
+        permissions: Array&lt;out String&gt;, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode == REQUEST_NOTIFICACIONS) {
+        val concedit = grantResults.isNotEmpty() &amp;&amp;
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (concedit) Notificacions.mostraContactesCarregats(this, contactesPerNotificar)
+        else Toast.makeText(this, R.string.permis_denegada, Toast.LENGTH_LONG).show()
+    }
+}</code></pre>
+
+<h2>5. Proves de validació</h2>
+<p>Dispositiu de proves: <em>emulador Pixel 6 amb Android 15 (API 35)</em>.</p>
+<table id="proves">
+  <tr><th>#</th><th>Què es prova</th><th>Resultat esperat</th><th>Resultat obtingut</th><th>Captura</th></tr>
+</table>
+
+<h3>Proves d’idioma, tema i edge-to-edge</h3>
+<table id="proves-extra">
+  <tr><th>Prova</th><th>Resultat esperat</th><th>Resultat obtingut</th><th>Captura</th></tr>
+</table>
+
+<h2>6. Problemes trobats i com s’han resolt</h2>
+
+<h3>6.1 El botó «Alarma» no obria l’app de rellotge</h3>
+<p>
+  <strong>Símptoma:</strong> en prémer «Alarma» no s’obria res, i al Logcat apareixia una
+  <code>SecurityException</code> de l’app de rellotge: <code>AlarmClock.ACTION_SET_ALARM</code> exigeix
+  que l’app que llança l’Intent tingui el permís <code>com.android.alarm.permission.SET_ALARM</code>.
+  <strong>Solució:</strong> declarar-lo al manifest (és un permís normal: no cal demanar-lo en temps
+  d’execució) i capturar també <code>SecurityException</code> a <code>obre()</code> perquè l’app no peti mai
+  per un botó.
+</p>
+
+<h3>6.2 El botó «Web» no obria el navegador</h3>
+<p>
+  <strong>Símptoma:</strong> Toast «No hi ha cap aplicació disponible» amb les dades del servidor.
+  El camp <code>website</code> arriba sense esquema (<code>hildegard.org</code>) i un <code>ACTION_VIEW</code> sense
+  <code>https:</code> no el pot atendre cap app (<code>ActivityNotFoundException</code>).
+  <strong>Solució:</strong> afegir <code>https://</code> quan l’adreça no comença per <code>http</code>.
+</p>
+
+<h3>6.3 La foto de la galeria desapareixia en obrir la fitxa</h3>
+<p>
+  <strong>Símptoma:</strong> si es triava una foto just en obrir la fitxa, uns segons després la
+  substituïa l’avatar de la xarxa, perquè la baixada en segon pla acabava més tard.
+  <strong>Solució:</strong> abans de posar el <code>Bitmap</code> descarregat, el <code>Handler</code> comprova si
+  ja s’està mostrant una foto triada per l’usuari (<code>fotoPropiaVisible</code>) i, en aquest cas, no la trepitja.
+</p>
+
+<h3>6.4 Missatge «No hi ha cap contacte» mentre carregava</h3>
+<p>
+  <strong>Símptoma:</strong> en obrir l’app es veia un instant el text de llista buida abans que
+  arribessin les dades, perquè <code>onResume()</code> repinta la llista quan encara és buida.
+  <strong>Solució:</strong> la variable <code>carregant</code> amaga aquest text mentre la barra de progrés és visible.
+</p>
+
+<script>
+  const proves = [
+    ["1", "Obre l’app amb connexió", "Es mostren 10 contactes i el títol", "OK: 10 contactes del servidor"],
+    ["2", "Prem «Actualitza»", "Torna a carregar la llista", "OK: barra de progrés i recàrrega"],
+    ["3", "Amb les dades locals, cerca «Barcelona»", "Només Marta Ferrer, Anna Sala i Clara Vidal", "OK: exactament els 3"],
+    ["4", "Escriu una lletra que no hi és", "«Cap contacte coincideix amb la cerca»", "OK"],
+    ["5", "Marca un favorit", "Queda marcat i es manté en tornar de la fitxa", "OK"],
+    ["6", "Prem una fila", "S’obre la fitxa amb les dades del contacte", "OK: dades i avatar descarregat"],
+    ["7", "Torna enrere", "La llista torna amb el favorit marcat", "OK"],
+    ["8", "Prem «Trucar»", "S’obre el marcador amb el número", "OK: marcador amb el número"],
+    ["9", "Prem «Escriu»", "S’obre el correu amb el destinatari", "Parcial: l’emulador no té cap compte de correu configurat; l’app mostra el Toast «No hi ha cap aplicació disponible» i no peta"],
+    ["10", "Prem «Mapa»", "S’obre el mapa a la posició del contacte", "OK: Google Maps a les coordenades"],
+    ["11", "Prem «Web»", "S’obre el navegador a la pàgina del contacte", "OK: s’obre Chrome (pantalla de primer ús)"],
+    ["12", "Prem «Alarma»", "S’obre l’app d’alarmes (9:00)", "OK: alarma a les 9:00 amb el missatge"],
+    ["13", "Prem «Galeria» i tria una foto", "La foto es mostra i s’hi manté durant la sessió", "OK"],
+    ["14", "Sense xarxa, prem «Actualitza»", "Dades locals i avís taronja", "OK"],
+    ["15", "Denega el permís de notificacions", "L’app continua i no hi ha notificació", "OK: Toast d’avís, l’app continua"]
+  ];
+  const extra = [
+    ["Idioma castellà", "Tots els textos en castellà", "idioma-es", "OK"],
+    ["Idioma anglès", "Tots els textos en anglès", "idioma-en", "OK"],
+    ["Tema nocturn (llista)", "Colors foscos i text llegible", "tema-fosc", "OK"],
+    ["Tema nocturn (fitxa)", "Colors foscos i text llegible", "tema-fosc-fitxa", "OK"],
+    ["Edge-to-edge API 35 (fitxa al final)", "Botó Galeria sencer sobre la barra", "edge-to-edge", "OK"],
+    ["Teclat obert amb el cercador", "La llista no queda tapada", "teclat", "OK"],
+    ["Notificació després de carregar", "«S’han carregat 10 contactes»", "notificacio", "OK"]
+  ];
+  function captura(nom) {
+    const img = document.createElement("img");
+    img.src = "captures/" + nom + ".png";
+    img.onerror = () => {
+      const d = document.createElement("div");
+      d.className = "falta";
+      d.textContent = "Captura pendent: captures/" + nom + ".png";
+      img.replaceWith(d);
+    };
+    const f = document.createElement("div");
+    f.className = "captura";
+    f.appendChild(img);
+    return f;
+  }
+  function fila(taula, celles, nom, resultat) {
+    const tr = document.createElement("tr");
+    celles.forEach(t => { const td = document.createElement("td"); td.textContent = t; tr.appendChild(td); });
+    const res = document.createElement("td"); res.textContent = resultat; tr.appendChild(res);
+    const cap = document.createElement("td"); cap.appendChild(captura(nom)); tr.appendChild(cap);
+    taula.appendChild(tr);
+  }
+  const t1 = document.getElementById("proves");
+  proves.forEach(p => fila(t1, p.slice(0, 3), "prova-" + p[0].padStart(2, "0"), p[3]));
+  const t2 = document.getElementById("proves-extra");
+  extra.forEach(p => fila(t2, [p[0], p[1]], p[2], p[3]));
+</script>
+</body>
+</html>
