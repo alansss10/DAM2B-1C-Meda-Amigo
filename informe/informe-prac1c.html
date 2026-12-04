@@ -35,7 +35,7 @@
   <h1>Pràctica 1C — Contactes</h1>
   <p>Mòdul 0489 Programació Multimèdia i Dispositius Mòbils · DAM2B</p>
   <p><strong>Alumne/a:</strong> Alan Meda Amigo</p>
-  <p><strong>Repositori:</strong> DAM2B-1C-Meda-Amigo</p>
+  <p><strong>Repositori:</strong> <a href="https://github.com/alansss10/DAM2B-1C-Meda-Amigo">https://github.com/alansss10/DAM2B-1C-Meda-Amigo</a></p>
 </div>
 
 <h2>1. Descripció del projecte</h2>
@@ -276,6 +276,1059 @@ override fun onRequestPermissionsResult(requestCode: Int,
   arribessin les dades, perquè <code>onResume()</code> repinta la llista quan encara és buida.
   <strong>Solució:</strong> la variable <code>carregant</code> amaga aquest text mentre la barra de progrés és visible.
 </p>
+
+
+<h2 style="page-break-before: always">Annex. Codi font</h2>
+<p>Codi complet dels fitxers creats o modificats. També disponible al repositori <a href="https://github.com/alansss10/DAM2B-1C-Meda-Amigo">github.com/alansss10/DAM2B-1C-Meda-Amigo</a>.</p>
+<h3>app/src/main/java/cat/institut/dam/contactes/Contacte.kt</h3><pre><code>
+package cat.institut.dam.contactes
+
+import android.net.Uri
+import org.json.JSONObject
+
+/**
+ * Contacte — el model de dades de l'aplicació.
+ *
+ * És una `data class`: el compilador genera el constructor, `equals`,
+ * `hashCode`, `toString` i `copy()`. Cada propietat correspon a un camp del
+ * JSON que torna el servidor (o el fitxer local `assets/contactes.json`).
+ */
+data class Contacte(
+    val id: Int,
+    val nom: String,
+    val username: String,
+    val email: String,
+    val telefon: String,
+    val web: String,
+    val carrer: String,
+    val ciutat: String,
+    val codiPostal: String,
+    val latitud: Double,
+    val longitud: Double
+) {
+
+    /** Inicials de fins a dues paraules del nom: «Marta Ferrer» → «MF». */
+    val inicials: String
+        get() = nom.split(" ")
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercase() }
+
+    /** Carrer, ciutat i codi postal en una sola línia (sense camps buits). */
+    val adreçaCompleta: String
+        get() = listOf(carrer, ciutat, codiPostal)
+            .filter { it.isNotBlank() }
+            .joinToString(", ")
+
+    /** Adreça de la imatge de l'avatar del contacte. */
+    val urlAvatar: String
+        get() = "https://i.pravatar.cc/300?u=${Uri.encode(username)}"
+
+    companion object {
+
+        /**
+         * Converteix un objecte del JSON en un [Contacte].
+         *
+         * Els camps obligatoris (id i nom) es llegeixen amb `getXxx`, que
+         * llança una excepció si no hi són; la resta amb `optXxx`, que torna
+         * un valor per defecte. Les coordenades arriben com a text ("41.38")
+         * i es converteixen a Double.
+         */
+        fun desDeJson(json: JSONObject): Contacte {
+            val adreça = json.getJSONObject("address")
+            val geo = adreça.getJSONObject("geo")
+            return Contacte(
+                id = json.getInt("id"),
+                nom = json.getString("name"),
+                username = json.optString("username"),
+                email = json.optString("email"),
+                telefon = json.optString("phone"),
+                web = json.optString("website"),
+                carrer = adreça.optString("street"),
+                ciutat = adreça.optString("city"),
+                codiPostal = adreça.optString("zipcode"),
+                latitud = geo.optString("lat").toDoubleOrNull() ?: 0.0,
+                longitud = geo.optString("lng").toDoubleOrNull() ?: 0.0
+            )
+        }
+    }
+}
+</code></pre>
+<h3>app/src/main/java/cat/institut/dam/contactes/ContactesRepository.kt</h3><pre><code>
+package cat.institut.dam.contactes
+
+import android.net.Uri
+
+/**
+ * ContactesRepository — les dades compartides entre pantalles.
+ *
+ * És un `object` (singleton): n'hi ha una sola instància per a tota
+ * l'aplicació. La llista (MainActivity) hi desa els contactes carregats i la
+ * fitxa (ContacteDetallActivity) hi busca el contacte a partir de l'id que
+ * rep per l'Intent. Així totes dues pantalles veuen sempre les mateixes dades.
+ *
+ * Les dades viuen en memòria: es perden quan el sistema tanca l'app.
+ * Només s'hi accedeix des del fil principal.
+ */
+object ContactesRepository {
+
+    private val contactes = mutableListOf&lt;Contacte&gt;()
+
+    /** Ids dels contactes favorits. Un Set no admet duplicats. */
+    private val favorits = mutableSetOf&lt;Int&gt;()
+
+    /** Foto triada per l'usuari a la galeria, per id de contacte. */
+    private val fotos = mutableMapOf&lt;Int, Uri&gt;()
+
+    /** Còpia de només lectura de la llista de contactes carregats. */
+    val llista: List&lt;Contacte&gt;
+        get() = contactes.toList()
+
+    /** Substitueix la llista sencera (després de cada càrrega). */
+    fun actualitza(novs: List&lt;Contacte&gt;) {
+        contactes.clear()
+        contactes.addAll(novs)
+    }
+
+    /** El contacte amb aquest id, o null si no hi és. */
+    fun contacte(id: Int): Contacte? = contactes.firstOrNull { it.id == id }
+
+    fun esFavorit(id: Int): Boolean = id in favorits
+
+    /** Marca o desmarca el favorit i torna el nou estat. */
+    fun alternaFavorit(id: Int): Boolean {
+        if (!favorits.remove(id)) favorits.add(id)
+        return esFavorit(id)
+    }
+
+    /**
+     * Filtra la llista pel nom, la ciutat o el correu (sense distingir
+     * majúscules). Amb el text buit torna tots els contactes.
+     */
+    fun cerca(texte: String): List&lt;Contacte&gt; {
+        val consulta = texte.trim()
+        if (consulta.isEmpty()) return llista
+        return contactes.filter { contacte -&gt;
+            contacte.nom.contains(consulta, ignoreCase = true) ||
+                contacte.ciutat.contains(consulta, ignoreCase = true) ||
+                contacte.email.contains(consulta, ignoreCase = true)
+        }
+    }
+
+    fun desaFoto(id: Int, uri: Uri) {
+        fotos[id] = uri
+    }
+
+    fun foto(id: Int): Uri? = fotos[id]
+}
+</code></pre>
+<h3>app/src/main/java/cat/institut/dam/contactes/ContactesService.kt</h3><pre><code>
+package cat.institut.dam.contactes
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * ContactesService — d'on surten les dades.
+ *
+ * Totes les funcions que fan xarxa (`desDeXarxa`, `baixaImatge`) són
+ * bloquejants: s'han de cridar SEMPRE des d'un fil de segon pla, mai des del
+ * fil principal.
+ */
+object ContactesService {
+
+    const val URL_CONTACTES = "https://jsonplaceholder.typicode.com/users"
+
+    /** Fitxer amb la còpia local, dins de app/src/main/assets/. */
+    private const val FITXER_LOCAL = "contactes.json"
+
+    /** Espera màxima (ms) per connectar i per rebre dades. */
+    private const val TEMPS_MAXIM = 8000
+
+    /**
+     * Fa la petició HTTP GET i torna la llista de contactes.
+     * Llança una excepció si no hi ha xarxa o el servidor no respon 200.
+     */
+    fun desDeXarxa(): List&lt;Contacte&gt; {
+        val connexio = URL(URL_CONTACTES).openConnection() as HttpURLConnection
+        try {
+            connexio.requestMethod = "GET"
+            connexio.connectTimeout = TEMPS_MAXIM
+            connexio.readTimeout = TEMPS_MAXIM
+            connexio.setRequestProperty("Accept", "application/json")
+
+            if (connexio.responseCode != HttpURLConnection.HTTP_OK) {
+                throw IllegalStateException("El servidor ha respost amb ${connexio.responseCode}")
+            }
+
+            val text = connexio.inputStream.bufferedReader().use { it.readText() }
+            return parseja(text)
+        } finally {
+            connexio.disconnect()
+        }
+    }
+
+    /** Llegeix la còpia local `assets/contactes.json`. */
+    fun desDeRecurs(context: Context): List&lt;Contacte&gt; {
+        val text = context.assets.open(FITXER_LOCAL).bufferedReader().use { it.readText() }
+        return parseja(text)
+    }
+
+    /** Converteix el text JSON (un array d'objectes) en una llista de contactes. */
+    fun parseja(text: String): List&lt;Contacte&gt; {
+        val array = JSONArray(text)
+        val contactes = mutableListOf&lt;Contacte&gt;()
+        for (i in 0 until array.length()) {
+            contactes.add(Contacte.desDeJson(array.getJSONObject(i)))
+        }
+        return contactes
+    }
+
+    /** Baixa una imatge i la torna com a Bitmap, o null si alguna cosa falla. */
+    fun baixaImatge(url: String): Bitmap? {
+        var connexio: HttpURLConnection? = null
+        return try {
+            connexio = URL(url).openConnection() as HttpURLConnection
+            connexio.connectTimeout = TEMPS_MAXIM
+            connexio.readTimeout = TEMPS_MAXIM
+            if (connexio.responseCode != HttpURLConnection.HTTP_OK) {
+                null
+            } else {
+                connexio.inputStream.use { BitmapFactory.decodeStream(it) }
+            }
+        } catch (e: Exception) {
+            null
+        } finally {
+            connexio?.disconnect()
+        }
+    }
+}
+</code></pre>
+<h3>app/src/main/java/cat/institut/dam/contactes/ContacteAdapter.kt</h3><pre><code>
+package cat.institut.dam.contactes
+
+import android.annotation.SuppressLint
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.CheckBox
+import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
+
+/**
+ * ContacteAdapter — connecta la llista de contactes amb el RecyclerView.
+ *
+ * No decideix què passa en prémer una fila o el favorit: ho delega a la
+ * Activity amb dos callbacks.
+ */
+class ContacteAdapter(
+    private val onContacteClick: (Contacte) -&gt; Unit,
+    private val onFavoritClick: (Contacte) -&gt; Unit
+) : RecyclerView.Adapter&lt;ContacteAdapter.ContacteViewHolder&gt;() {
+
+    private var contactes: List&lt;Contacte&gt; = emptyList()
+
+    /** Substitueix les dades i repinta la llista. */
+    @SuppressLint("NotifyDataSetChanged") // llista petita: no cal DiffUtil
+    fun actualitza(novs: List&lt;Contacte&gt;) {
+        contactes = novs
+        notifyDataSetChanged()
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ContacteViewHolder {
+        val vista = LayoutInflater.from(parent.context)
+            .inflate(R.layout.item_contacte, parent, false)
+        return ContacteViewHolder(vista)
+    }
+
+    override fun onBindViewHolder(holder: ContacteViewHolder, position: Int) {
+        val contacte = contactes[position]
+        holder.tvInicials.text = contacte.inicials
+        holder.tvNom.text = contacte.nom
+        holder.tvCiutat.text = contacte.ciutat
+        holder.tvCorreu.text = contacte.email
+
+        // La vista pot venir reciclada d'un altre contacte: primer es treu el
+        // listener antic perquè posar isChecked no el dispari.
+        holder.chkFavorit.setOnCheckedChangeListener(null)
+        holder.chkFavorit.isChecked = ContactesRepository.esFavorit(contacte.id)
+        holder.chkFavorit.setOnCheckedChangeListener { _, _ -&gt; onFavoritClick(contacte) }
+
+        holder.itemView.setOnClickListener { onContacteClick(contacte) }
+    }
+
+    override fun getItemCount(): Int = contactes.size
+
+    /** Guarda les referències a les vistes de la fila per no buscar-les cada cop. */
+    class ContacteViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        val tvInicials: TextView = itemView.findViewById(R.id.tvInicials)
+        val tvNom: TextView = itemView.findViewById(R.id.tvNom)
+        val tvCiutat: TextView = itemView.findViewById(R.id.tvCiutat)
+        val tvCorreu: TextView = itemView.findViewById(R.id.tvCorreu)
+        val chkFavorit: CheckBox = itemView.findViewById(R.id.chkFavorit)
+    }
+}
+</code></pre>
+<h3>app/src/main/java/cat/institut/dam/contactes/MainActivity.kt</h3><pre><code>
+package cat.institut.dam.contactes
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.widget.doAfterTextChanged
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+
+/**
+ * MainActivity — la llista de contactes.
+ *
+ * Carrega els contactes (de la xarxa o, si no n'hi ha, de la còpia local),
+ * els desa a [ContactesRepository], els mostra en un RecyclerView que es pot
+ * filtrar amb el cercador i obre la fitxa en prémer una fila.
+ */
+class MainActivity : AppCompatActivity() {
+
+    companion object {
+        /** Codi de la petició de permís de notificacions. */
+        private const val REQUEST_NOTIFICACIONS = 100
+    }
+
+    private lateinit var etCerca: EditText
+    private lateinit var btnActualitza: Button
+    private lateinit var pbCarga: ProgressBar
+    private lateinit var txtBuit: TextView
+    private lateinit var txtAvis: TextView
+    private lateinit var rvContactes: RecyclerView
+
+    private lateinit var adapter: ContacteAdapter
+
+    /** Cua de missatges del fil principal: per tornar-hi des del fil de segon pla. */
+    private val filPrincipal = Handler(Looper.getMainLooper())
+
+    /** Evita llançar dues càrregues alhora si es prem «Actualitza» repetidament. */
+    private var carregant = false
+
+    /** Contactes de l'última càrrega, per notificar-los quan arribi el permís. */
+    private var contactesPerNotificar = 0
+
+    /** El permís només es demana una vegada per sessió (no a cada «Actualitza»). */
+    private var permisDemanat = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        Finestres.aplica(this, findViewById&lt;View&gt;(R.id.arrel))
+
+        etCerca = findViewById(R.id.etCerca)
+        btnActualitza = findViewById(R.id.btnActualitza)
+        pbCarga = findViewById(R.id.pbCarga)
+        txtBuit = findViewById(R.id.txtBuit)
+        txtAvis = findViewById(R.id.txtAvis)
+        rvContactes = findViewById(R.id.rvContactes)
+
+        // TODO 1: l'adapter decideix com es pinta cada fila; la Activity, què
+        // passa en prémer-la o en marcar el favorit.
+        adapter = ContacteAdapter(
+            onContacteClick = { contacte -&gt; obreDetall(contacte) },
+            onFavoritClick = { contacte -&gt; ContactesRepository.alternaFavorit(contacte.id) }
+        )
+        rvContactes.layoutManager = LinearLayoutManager(this)
+        rvContactes.adapter = adapter
+
+        // TODO 2: es torna a filtrar a cada tecla.
+        etCerca.doAfterTextChanged { mostraLlista() }
+
+        // TODO 3: torna a carregar els contactes.
+        btnActualitza.setOnClickListener { carrega() }
+
+        // TODO 4: el permís es demana a carrega(), quan les dades ja hi són.
+        carrega()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // En tornar de la fitxa el favorit pot haver canviat: es repinta.
+        mostraLlista()
+    }
+
+    /**
+     * TODO 5: carrega els contactes en un fil de segon pla.
+     *
+     * Primer prova la xarxa; si falla, llegeix `assets/contactes.json` i
+     * avisa l'usuari amb `txtAvis`. El resultat torna al fil principal amb
+     * el Handler, que és l'únic que pot tocar la interfície.
+     */
+    private fun carrega() {
+        if (carregant) return
+        carregant = true
+        pbCarga.visibility = View.VISIBLE
+        btnActualitza.isEnabled = false
+        txtBuit.visibility = View.GONE
+
+        val context = applicationContext
+        Thread {
+            var dadesLocals = false
+            val contactes: List&lt;Contacte&gt;? = try {
+                ContactesService.desDeXarxa()
+            } catch (e: Exception) {
+                dadesLocals = true
+                try {
+                    ContactesService.desDeRecurs(context)
+                } catch (e2: Exception) {
+                    null
+                }
+            }
+
+            filPrincipal.post {
+                if (isFinishing || isDestroyed) return@post
+                mostraResultat(contactes, dadesLocals)
+            }
+        }.start()
+    }
+
+    /** S'executa al fil principal quan la càrrega ha acabat. */
+    private fun mostraResultat(contactes: List&lt;Contacte&gt;?, dadesLocals: Boolean) {
+        carregant = false
+        pbCarga.visibility = View.GONE
+        btnActualitza.isEnabled = true
+
+        if (contactes == null) {
+            txtAvis.visibility = View.GONE
+            Toast.makeText(this, R.string.error_carrega, Toast.LENGTH_LONG).show()
+            mostraLlista()
+            return
+        }
+
+        ContactesRepository.actualitza(contactes)
+        if (dadesLocals) {
+            txtAvis.setText(R.string.avis_dades_locals)
+            txtAvis.visibility = View.VISIBLE
+        } else {
+            txtAvis.visibility = View.GONE
+        }
+        mostraLlista()
+        notificaCarrega(contactes.size)
+    }
+
+    /**
+     * Mostra la llista filtrada pel text del cercador i, si queda buida,
+     * el missatge que toca.
+     */
+    private fun mostraLlista() {
+        val text = etCerca.text?.toString().orEmpty()
+        val filtrats = ContactesRepository.cerca(text)
+        adapter.actualitza(filtrats)
+
+        if (filtrats.isEmpty() &amp;&amp; !carregant) {
+            txtBuit.setText(if (text.isBlank()) R.string.txt_buit else R.string.txt_buit_cerca)
+            txtBuit.visibility = View.VISIBLE
+        } else {
+            txtBuit.visibility = View.GONE
+        }
+    }
+
+    /** Obre la fitxa: l'Intent només transporta l'id del contacte. */
+    private fun obreDetall(contacte: Contacte) {
+        val intent = Intent(this, ContacteDetallActivity::class.java)
+        intent.putExtra(ContacteDetallActivity.EXTRA_ID, contacte.id)
+        startActivity(intent)
+    }
+
+    /**
+     * Després de carregar: si ja hi ha permís es notifica; si no, es demana
+     * (una sola vegada) i es notificarà a onRequestPermissionsResult().
+     */
+    private fun notificaCarrega(quantitat: Int) {
+        contactesPerNotificar = quantitat
+        if (tePermisNotificacions()) {
+            Notificacions.mostraContactesCarregats(this, quantitat)
+        } else if (!permisDemanat) {
+            permisDemanat = true
+            demanaPermisNotificacions()
+        }
+    }
+
+    private fun tePermisNotificacions(): Boolean =
+        Build.VERSION.SDK_INT &lt; Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * A partir d'Android 13 (API 33) cal demanar permís en temps d'execució
+     * per poder mostrar notificacions. En versions anteriors el permís no
+     * existeix i no cal demanar-lo.
+     */
+    private fun demanaPermisNotificacions() {
+        if (Build.VERSION.SDK_INT &lt; Build.VERSION_CODES.TIRAMISU) return
+        val permissio = Manifest.permission.POST_NOTIFICATIONS
+        if (ContextCompat.checkSelfPermission(this, permissio) == PackageManager.PERMISSION_GRANTED) {
+            return
+        }
+        requestPermissions(arrayOf(permissio), REQUEST_NOTIFICACIONS)
+    }
+
+    /**
+     * Resposta de l'usuari a la petició de permís: si el concedeix es mostra
+     * la notificació; si el denega, se l'avisa amb un Toast i l'app continua.
+     */
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array&lt;out String&gt;,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NOTIFICACIONS) {
+            val concedit = grantResults.isNotEmpty() &amp;&amp;
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (concedit) {
+                Notificacions.mostraContactesCarregats(this, contactesPerNotificar)
+            } else {
+                // TODO 6: un permís denegat no és un error: només s'avisa.
+                Toast.makeText(this, R.string.permis_denegada, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+}
+</code></pre>
+<h3>app/src/main/java/cat/institut/dam/contactes/ContacteDetallActivity.kt</h3><pre><code>
+package cat.institut.dam.contactes
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.AlarmClock
+import android.view.View
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.ImageView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+
+/**
+ * ContacteDetallActivity — la fitxa d'un contacte.
+ *
+ * Rep només l'id per l'Intent (EXTRA_ID) i busca la resta de dades a
+ * [ContactesRepository]. Els sis botons obren altres aplicacions del sistema
+ * amb Intents implícits.
+ */
+class ContacteDetallActivity : AppCompatActivity() {
+
+    companion object {
+        /** Clau de l'extra amb l'id del contacte. */
+        const val EXTRA_ID = "cat.institut.dam.contactes.EXTRA_ID"
+
+        /** Codi de la petició al selector de fotos. */
+        private const val REQUEST_FOTO = 200
+
+        /** Hora de l'alarma: les 9:00. */
+        private const val HORA_ALARMA = 9
+        private const val MINUTS_ALARMA = 0
+    }
+
+    private val filPrincipal = Handler(Looper.getMainLooper())
+
+    private lateinit var contacte: Contacte
+    private lateinit var ivFoto: ImageView
+
+    /** True quan es veu una foto triada per l'usuari (no s'ha de trepitjar). */
+    private var fotoPropiaVisible = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_detall)
+        Finestres.aplica(this, findViewById&lt;View&gt;(R.id.arrel))
+
+        val id = intent.getIntExtra(EXTRA_ID, -1)
+        val trobat = ContactesRepository.contacte(id)
+        if (trobat == null) {
+            // Pot passar si el sistema ha tancat l'app i el repositori és buit.
+            Toast.makeText(this, R.string.error_contacte, Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        contacte = trobat
+
+        ivFoto = findViewById(R.id.ivFoto)
+        ivFoto.clipToOutline = true // retalla la foto amb el cercle del fons
+
+        mostraDades()
+        mostraFoto()
+        configuraBotons()
+    }
+
+    private fun mostraDades() {
+        findViewById&lt;TextView&gt;(R.id.tvNom).text = contacte.nom
+        findViewById&lt;TextView&gt;(R.id.tvEmail).text = contacte.email
+        findViewById&lt;TextView&gt;(R.id.tvTelefon).text = contacte.telefon
+        findViewById&lt;TextView&gt;(R.id.tvAdreca).text = contacte.adreçaCompleta
+        findViewById&lt;TextView&gt;(R.id.tvWeb).text = contacte.web
+
+        val chkFavorit = findViewById&lt;CheckBox&gt;(R.id.chkFavorit)
+        chkFavorit.isChecked = ContactesRepository.esFavorit(contacte.id)
+        chkFavorit.setOnCheckedChangeListener { _, marcat -&gt;
+            if (marcat != ContactesRepository.esFavorit(contacte.id)) {
+                ContactesRepository.alternaFavorit(contacte.id)
+            }
+        }
+    }
+
+    /**
+     * Si l'usuari ha triat una foto, es mostra aquesta. Si no, es posa el
+     * dibuix per defecte i es baixa l'avatar en un fil de segon pla.
+     */
+    private fun mostraFoto() {
+        val fotoPropia = ContactesRepository.foto(contacte.id)
+        if (fotoPropia != null &amp;&amp; posaFoto(fotoPropia)) {
+            fotoPropiaVisible = true
+            return
+        }
+
+        ivFoto.setImageResource(R.drawable.ic_contacte)
+        val url = contacte.urlAvatar
+        Thread {
+            val bitmap = ContactesService.baixaImatge(url)
+            filPrincipal.post {
+                // Si mentrestant s'ha triat una foto de la galeria, no la trepitgem.
+                if (bitmap != null &amp;&amp; !isDestroyed &amp;&amp; !fotoPropiaVisible) {
+                    ivFoto.setImageBitmap(bitmap)
+                }
+            }
+        }.start()
+    }
+
+    /** Mostra una foto de la galeria. Torna false si ja no es pot llegir. */
+    private fun posaFoto(uri: Uri): Boolean = try {
+        ivFoto.setImageURI(uri)
+        ivFoto.drawable != null
+    } catch (e: SecurityException) {
+        false
+    }
+
+    private fun configuraBotons() {
+        findViewById&lt;Button&gt;(R.id.btnTrucar).setOnClickListener {
+            obre(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contacte.telefon}")))
+        }
+
+        findViewById&lt;Button&gt;(R.id.btnCorreu).setOnClickListener {
+            obre(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${contacte.email}")))
+        }
+
+        findViewById&lt;Button&gt;(R.id.btnMapa).setOnClickListener {
+            val etiqueta = Uri.encode(contacte.nom)
+            val posicio = "${contacte.latitud},${contacte.longitud}"
+            obre(Intent(Intent.ACTION_VIEW, Uri.parse("geo:$posicio?q=$posicio($etiqueta)")))
+        }
+
+        findViewById&lt;Button&gt;(R.id.btnWeb).setOnClickListener {
+            // El servidor torna «hildegard.org»: sense esquema, ACTION_VIEW no sap què obrir.
+            var web = contacte.web
+            if (!web.startsWith("http")) web = "https://$web"
+            obre(Intent(Intent.ACTION_VIEW, Uri.parse(web)))
+        }
+
+        findViewById&lt;Button&gt;(R.id.btnAlarma).setOnClickListener {
+            val alarma = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                putExtra(AlarmClock.EXTRA_HOUR, HORA_ALARMA)
+                putExtra(AlarmClock.EXTRA_MINUTES, MINUTS_ALARMA)
+                putExtra(AlarmClock.EXTRA_MESSAGE, getString(R.string.alarma_missatge, contacte.nom))
+            }
+            obre(alarma)
+        }
+
+        findViewById&lt;Button&gt;(R.id.btnGaleria).setOnClickListener { triaFoto() }
+    }
+
+    /**
+     * Llança un Intent implícit. Si cap app no el pot atendre, Android llança
+     * ActivityNotFoundException: s'avisa l'usuari en lloc de petar.
+     */
+    private fun obre(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.error_app_no_disponible, Toast.LENGTH_LONG).show()
+        } catch (e: SecurityException) {
+            // Alguna app de rellotge exigeix un permís que no tenim.
+            Toast.makeText(this, R.string.error_app_no_disponible, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Obre el selector de documents del sistema per triar una imatge. */
+    @Suppress("DEPRECATION")
+    private fun triaFoto() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
+        try {
+            startActivityForResult(intent, REQUEST_FOTO)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.error_app_no_disponible, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Arriba la foto triada: és una URI content://, no un fitxer. */
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_FOTO || resultCode != Activity.RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: SecurityException) {
+            // Alguns selectors no concedeixen un permís persistent.
+        }
+        ContactesRepository.desaFoto(contacte.id, uri)
+        fotoPropiaVisible = posaFoto(uri)
+        if (!fotoPropiaVisible) ivFoto.setImageResource(R.drawable.ic_contacte)
+    }
+}
+</code></pre>
+<h3>app/src/main/java/cat/institut/dam/contactes/Notificacions.kt</h3><pre><code>
+package cat.institut.dam.contactes
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+
+/**
+ * Notificacions — el canal i l'avís de «contactes carregats».
+ */
+object Notificacions {
+
+    private const val CANAL = "contactes_carregats"
+    private const val ID_NOTIFICACIO = 1
+
+    /**
+     * Crea el canal (Android 8 o superior). Es pot cridar més d'una vegada:
+     * si ja existeix, el sistema en conserva la configuració.
+     */
+    private fun creaCanal(context: Context) {
+        if (Build.VERSION.SDK_INT &lt; Build.VERSION_CODES.O) return
+        val canal = NotificationChannel(
+            CANAL,
+            context.getString(R.string.canal_notificacions),
+            NotificationManager.IMPORTANCE_DEFAULT
+        )
+        context.getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(canal)
+    }
+
+    /** True si l'app pot mostrar notificacions ara mateix. */
+    fun permeses(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT &gt;= Build.VERSION_CODES.TIRAMISU &amp;&amp;
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        return NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    /**
+     * Mostra la notificació amb el nombre de contactes carregats. Si l'usuari
+     * no ha donat permís no fa res: l'app continua funcionant igual.
+     */
+    @SuppressLint("MissingPermission") // el permís es comprova a permeses()
+    fun mostraContactesCarregats(context: Context, quantitat: Int) {
+        if (!permeses(context)) return
+        creaCanal(context)
+
+        // En tocar la notificació es torna a la llista.
+        val obreApp = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context, 0, obreApp, PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notificacio = NotificationCompat.Builder(context, CANAL)
+            .setSmallIcon(R.drawable.ic_notificacio)
+            .setContentTitle(context.getString(R.string.notificacio_titol))
+            .setContentText(context.getString(R.string.notificacio_text, quantitat))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(ID_NOTIFICACIO, notificacio)
+        } catch (e: SecurityException) {
+            // El permís s'ha retirat just ara: simplement no es notifica.
+        }
+    }
+}
+</code></pre>
+<h3>app/src/main/res/layout/item_contacte.xml</h3><pre><code>
+&lt;?xml version="1.0" encoding="utf-8"?&gt;
+&lt;!--
+    Fila de la llista de contactes: inicials en un cercle, nom, ciutat, correu
+    i la casella de favorit.
+--&gt;
+&lt;LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?android:attr/selectableItemBackground"
+    android:gravity="center_vertical"
+    android:minHeight="72dp"
+    android:orientation="horizontal"
+    android:paddingTop="8dp"
+    android:paddingBottom="8dp"&gt;
+
+    &lt;TextView
+        android:id="@+id/tvInicials"
+        style="@style/TextMonograma"
+        android:importantForAccessibility="no" /&gt;
+
+    &lt;LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="8dp"
+        android:layout_weight="1"
+        android:orientation="vertical"&gt;
+
+        &lt;TextView
+            android:id="@+id/tvNom"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp"
+            android:textStyle="bold" /&gt;
+
+        &lt;TextView
+            android:id="@+id/tvCiutat"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp" /&gt;
+
+        &lt;TextView
+            android:id="@+id/tvCorreu"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp" /&gt;
+
+    &lt;/LinearLayout&gt;
+
+    &lt;CheckBox
+        android:id="@+id/chkFavorit"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:contentDescription="@string/lbl_favorit"
+        android:minWidth="48dp"
+        android:minHeight="48dp" /&gt;
+
+&lt;/LinearLayout&gt;
+</code></pre>
+<h3>app/src/main/res/layout/activity_detall.xml</h3><pre><code>
+&lt;?xml version="1.0" encoding="utf-8"?&gt;
+&lt;!--
+    Fitxa del contacte. El ScrollView només pot tenir un fill directe: tot el
+    contingut va dins del LinearLayout.
+--&gt;
+&lt;ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/arrel"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background"
+    android:fillViewport="true"&gt;
+
+    &lt;LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp"&gt;
+
+        &lt;ImageView
+            android:id="@+id/ivFoto"
+            android:layout_width="120dp"
+            android:layout_height="120dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_monograma"
+            android:contentDescription="@string/desc_foto"
+            android:scaleType="centerCrop"
+            android:src="@drawable/ic_contacte" /&gt;
+
+        &lt;TextView
+            android:id="@+id/tvNom"
+            style="@style/TextTitol"
+            android:layout_marginTop="12dp"
+            android:layout_marginBottom="16dp"
+            android:gravity="center" /&gt;
+
+        &lt;TextView
+            style="@style/TextCampEtiqueta"
+            android:text="@string/lbl_email" /&gt;
+
+        &lt;TextView
+            android:id="@+id/tvEmail"
+            style="@style/TextCamp"
+            android:layout_marginBottom="12dp" /&gt;
+
+        &lt;TextView
+            style="@style/TextCampEtiqueta"
+            android:text="@string/lbl_telefon" /&gt;
+
+        &lt;TextView
+            android:id="@+id/tvTelefon"
+            style="@style/TextCamp"
+            android:layout_marginBottom="12dp" /&gt;
+
+        &lt;TextView
+            style="@style/TextCampEtiqueta"
+            android:text="@string/lbl_adreca" /&gt;
+
+        &lt;TextView
+            android:id="@+id/tvAdreca"
+            style="@style/TextCamp"
+            android:layout_marginBottom="12dp" /&gt;
+
+        &lt;TextView
+            style="@style/TextCampEtiqueta"
+            android:text="@string/lbl_web" /&gt;
+
+        &lt;TextView
+            android:id="@+id/tvWeb"
+            style="@style/TextCamp"
+            android:layout_marginBottom="8dp" /&gt;
+
+        &lt;CheckBox
+            android:id="@+id/chkFavorit"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:minHeight="48dp"
+            android:text="@string/lbl_favorit"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" /&gt;
+
+        &lt;Button
+            android:id="@+id/btnTrucar"
+            style="@style/BotoContactes.Boto.Container"
+            android:layout_marginTop="8dp"
+            android:text="@string/btn_trucar" /&gt;
+
+        &lt;Button
+            android:id="@+id/btnCorreu"
+            style="@style/BotoContactes.Boto.Container"
+            android:layout_marginTop="8dp"
+            android:text="@string/btn_correu" /&gt;
+
+        &lt;Button
+            android:id="@+id/btnMapa"
+            style="@style/BotoContactes.Boto.Container"
+            android:layout_marginTop="8dp"
+            android:text="@string/btn_mapa" /&gt;
+
+        &lt;Button
+            android:id="@+id/btnWeb"
+            style="@style/BotoContactes.Boto.Container"
+            android:layout_marginTop="8dp"
+            android:text="@string/btn_web" /&gt;
+
+        &lt;Button
+            android:id="@+id/btnAlarma"
+            style="@style/BotoContactes.Boto.Container"
+            android:layout_marginTop="8dp"
+            android:text="@string/btn_alarma" /&gt;
+
+        &lt;Button
+            android:id="@+id/btnGaleria"
+            style="@style/BotoContactes.Boto.Container"
+            android:layout_marginTop="8dp"
+            android:text="@string/btn_galeria" /&gt;
+
+    &lt;/LinearLayout&gt;
+
+&lt;/ScrollView&gt;
+</code></pre>
+<h3>app/src/main/AndroidManifest.xml</h3><pre><code>
+&lt;?xml version="1.0" encoding="utf-8"?&gt;
+&lt;manifest xmlns:android="http://schemas.android.com/apk/res/android"&gt;
+
+    &lt;!-- Permís normal: cal declarar-lo per poder fer peticions HTTP. --&gt;
+    &lt;uses-permission android:name="android.permission.INTERNET" /&gt;
+
+    &lt;!--
+        A partir d'Android 13 (API 33) cal demanar permís en temps d'execució
+        per poder mostrar notificacions. En versions anteriors no cal.
+    --&gt;
+    &lt;uses-permission android:name="android.permission.POST_NOTIFICATIONS" /&gt;
+
+    &lt;!--
+        Permís normal: AlarmClock.ACTION_SET_ALARM exigeix que l'app que llança
+        l'Intent el declari; sense ell, l'app de rellotge el rebutja.
+    --&gt;
+    &lt;uses-permission android:name="com.android.alarm.permission.SET_ALARM" /&gt;
+
+    &lt;application
+        android:allowBackup="true"
+        android:icon="@android:drawable/sym_def_app_icon"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Contactes"&gt;
+
+        &lt;activity
+            android:name=".MainActivity"
+            android:exported="true"&gt;
+            &lt;intent-filter&gt;
+                &lt;action android:name="android.intent.action.MAIN" /&gt;
+                &lt;category android:name="android.intent.category.LAUNCHER" /&gt;
+            &lt;/intent-filter&gt;
+        &lt;/activity&gt;
+
+        &lt;!-- TODO 7: la fitxa només s'obre des de l'app, per tant no és exportable. --&gt;
+        &lt;activity
+            android:name=".ContacteDetallActivity"
+            android:exported="false" /&gt;
+
+    &lt;/application&gt;
+
+&lt;/manifest&gt;
+</code></pre>
 
 <script>
   const proves = [
